@@ -192,8 +192,12 @@ A successful fence makes every pending write that expects `previous` inapplicabl
 | ----------------- | -------------------------------------------------- |
 | `status`, `uri`   | Exact value                                        |
 | `tags`            | All listed tags                                    |
+| `any`             | At least one listed tag; `[]` matches nothing      |
+| `ids`             | Any of ≤50 listed stable IDs; `[]` matches nothing |
 | `before`, `after` | Strict `publishedAt` bounds; instant or ISO string |
 | `options`         | Exact scalar comparisons by declared field         |
+
+`tags`, `any` and `ids` have set semantics: each matching post counts and appears once, in collection order. A missing ID or one the storage cannot represent matches nothing.
 
 Option filters accept string, finite number, boolean or `null`; missing stored values match captured defaults. Only supplied field schemas apply, including wrapper refinements; required siblings and whole-object refinements do not apply. Names match `[A-Za-z_][A-Za-z0-9_]*`, excluding `__proto__`, `prototype` and `constructor`. Unknown fields, arrays, objects and operators fail with `YAMB_QUERY_VALIDATION`.
 
@@ -209,8 +213,25 @@ Option filters accept string, finite number, boolean or `null`; missing stored v
 | `.recent(n = 10)`, `.oldest(n = 10)` | Set publication order and limit |
 | `await .first()` | First selected Post or `null`; respects offset and zero limit |
 | `await .count()` | Total matches before pagination |
+| `.select(...fields)` | Lazy async iterable of [selected fields](#selected-fields) |
 
 URI ties follow the same order direction; missing dates sort last descending and first ascending. `limit(0)` consumes no storage records.
+
+### Selected fields
+
+`select` reads chosen fields without loading complete posts. Fields are `id`, `uri`, `slug`, `title`, `status`, `createdAt`, `updatedAt` and `publishedAt`; an empty list or another name fails with `YAMB_QUERY_VALIDATION`. Query, order, pagination and signal come from the collection, and each traversal has its own cursor.
+
+```js
+const published = blog.all({ status: 'published' });
+
+for await (const { uri, updatedAt } of published.select('uri', 'updatedAt')) {
+  console.log(uri, updatedAt);
+}
+```
+
+Each result is an independent plain record with only the selected fields. An absent `publishedAt` has no key. Dates are `Temporal.Instant` with stored precision, titles are source titles and `uri` is the stored URI used by `blog.has()` and `blog.fetch()`. Only selected fields are validated; a corrupt one fails with `YAMB_STORAGE_READ`.
+
+`any`, `ids` and `select` need a storage adapter that implements [`select`](#storage). Otherwise they fail with `YAMB_STORAGE_UNSUPPORTED`.
 
 `map`, `filter`, `take`, `drop`, `flatMap`, `forEach`, `reduce`, `some`, `every`, `find` and `toArray` operate through `AsyncIteratorHelper`. Item callbacks receive `(value, index)`; reducers receive `(accumulator, value, index)`. Callbacks may be async and run in JavaScript during consumption. They are not database queries. Derived helpers are one-shot; use `Array.fromAsync(collection)` or `for await` for native consumption. Early termination/error/abort/disposal closes the source cursor.
 
@@ -218,7 +239,7 @@ URI ties follow the same order direction; missing dates sort last descending and
 
 ## Storage
 
-Adapters import errors from `yamb/errors` and optional schemas/`encodeInstant` from `yamb/schemas`. Every method below is required.
+Adapters import errors from `yamb/errors` and optional schemas/`encodeInstant` from `yamb/schemas`. Every method below except `select` is required.
 
 | Method | Input/result |
 | --- | --- |
@@ -226,6 +247,7 @@ Adapters import errors from `yamb/errors` and optional schemas/`encodeInstant` f
 | `find(id, { signal }?)`, `fetch(uri, { signal }?)` | Independent RawPost or `null` |
 | `all(query?, selection?)` | Lazy iterable/async iterable of independent RawPost; one cursor per traversal |
 | `count(query?, { signal }?)` | Matching total before pagination |
+| `select(query, fields, selection?)` | Lazy iterable/async iterable of independent records with the listed raw fields; one cursor per traversal |
 | `save(raw, { signal, expected }?)` | Insert without ID; otherwise replace an existing record; return at least `{ id }` |
 | `remove(id, { signal, expected }?)` | Delete by ID; reject a missing record |
 | `fence(id, version, { signal, expected })` | Set only the stored version |
@@ -233,7 +255,7 @@ Adapters import errors from `yamb/errors` and optional schemas/`encodeInstant` f
 | `sync({ signal }?)` | Refresh adapter state |
 | `close(options?)` | Release owned resources, including partial acquisition |
 
-RawPost uses public fields as plain independent data, string related IDs and UTC ISO date strings, plus an optional top-level `version` string. Core generates every version and passes it as `raw.version` or the `fence` argument; store it unchanged. When `expected` is `undefined`, the write is unconditional. Otherwise it applies only if the stored version equals `expected`, where `null` matches a missing version, and the comparison and write are one atomic step. A mismatch rejects with `PostNotFoundError` when the record is absent and `PostConflictError` otherwise; a follow-up read may choose between them. `encodeInstant` emits nine fractional digits for chronological lexical ordering; Post `toJSON()` emits display ISO strings without fixed trailing precision. Omit `undefined` fields. Retained input and returned output must not alias mutable stored data.
+RawPost uses public fields as plain independent data, string related IDs and UTC ISO date strings, plus an optional top-level `version` string. Core generates every version and passes it as `raw.version` or the `fence` argument; store it unchanged. When `expected` is `undefined`, the write is unconditional. Otherwise it applies only if the stored version equals `expected`, where `null` matches a missing version, and the comparison and write are one atomic step. A mismatch rejects with `PostNotFoundError` when the record is absent and `PostConflictError` otherwise; a follow-up read may choose between them. `encodeInstant` emits nine fractional digits for chronological lexical ordering; Post `toJSON()` emits display ISO strings without fixed trailing precision. Omit `undefined` fields. An adapter with `select` also applies `any` and `ids` in `all`, `count` and `select`; core never passes them to one without it. `select` omits an absent `publishedAt` and reads no other post content. Retained input and returned output must not alias mutable stored data.
 
 Core uses `storage.entries()` to build its lookups on open and sync.
 
@@ -324,4 +346,4 @@ For cached preparation, build the key from the same source snapshot passed to `p
 
 `url` returns a native URL using base's pathname as a directory prefix, even without a trailing slash. Absolute/root-relative inputs retain native semantics; params set string query values. Input/base URL objects remain unchanged.
 
-Domain errors carry `code`, optional `cause` and `details`. Error classes derive from `YambError` and are named after their subject: `YambConfigError`, `YambNotOpenError`, `PostValidationError`, `PostDateError`, `PostStatusError`, `PostNotFoundError`, `PostConflictError`, `UriOriginError`, `UriTakenError`, `QueryValidationError`, `LinkRefNotFoundError`, `StorageNotOpenError`, `StorageReadError`, `StorageWriteError`, `StorageDuplicateError`, `RendererMissingError`, `RendererScopeError`, `RendererInputError`, `RendererFailedError`, `TransformError`. Codes use `YAMB_` prefixes; date/status/config/origin/conflict codes are `YAMB_POST_DATE_INVALID`, `YAMB_POST_STATUS_INVALID`, `YAMB_CONFIG_INVALID`, `YAMB_URI_ORIGIN_MISMATCH`, `YAMB_POST_CONFLICT`. Native cancellation reasons need not be Error objects.
+Domain errors carry `code`, optional `cause` and `details`. Error classes derive from `YambError` and are named after their subject: `YambConfigError`, `YambNotOpenError`, `PostValidationError`, `PostDateError`, `PostStatusError`, `PostNotFoundError`, `PostConflictError`, `UriOriginError`, `UriTakenError`, `QueryValidationError`, `LinkRefNotFoundError`, `StorageNotOpenError`, `StorageReadError`, `StorageWriteError`, `StorageDuplicateError`, `StorageUnsupportedError`, `RendererMissingError`, `RendererScopeError`, `RendererInputError`, `RendererFailedError`, `TransformError`. Codes use `YAMB_` prefixes; date/status/config/origin/conflict codes are `YAMB_POST_DATE_INVALID`, `YAMB_POST_STATUS_INVALID`, `YAMB_CONFIG_INVALID`, `YAMB_URI_ORIGIN_MISMATCH`, `YAMB_POST_CONFLICT`. Native cancellation reasons need not be Error objects.

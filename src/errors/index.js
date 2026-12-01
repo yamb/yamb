@@ -89,6 +89,10 @@ export class StorageReadError extends YambError {
   static code = 'YAMB_STORAGE_READ';
 }
 
+export class StorageUnsupportedError extends YambError {
+  static code = 'YAMB_STORAGE_UNSUPPORTED';
+}
+
 export class LinkRefNotFoundError extends YambError {
   static code = 'YAMB_LINK_REF_NOT_FOUND';
 }

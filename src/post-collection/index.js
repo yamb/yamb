@@ -4,6 +4,7 @@ import { Order, Status } from '../constants/index.js';
 import { QueryValidationError } from '../errors/index.js';
 import { parse } from '../schemas/parse.js';
 import {
+  FieldsSchema,
   InstantSchema,
   LimitSchema,
   OffsetSchema,
@@ -12,6 +13,7 @@ import {
   TagsSchema
 } from '../schemas/zod.js';
 import { begin, effectiveSignal } from '../signal.js';
+import { readRow, requireSelect } from './row.js';
 
 const option = (schema, value, field) => parse(schema, value, QueryValidationError, field);
 
@@ -101,6 +103,29 @@ export class PostCollection {
     const signal = begin(this.#yamb, this.#options);
 
     return this.#yamb.storage.count(this.#query, { signal });
+  }
+
+  select(...names) {
+    const fields = option(FieldsSchema, names, 'fields');
+
+    requireSelect(this.#yamb.storage, 'select');
+
+    return { [Symbol.asyncIterator]: () => this.#rows(fields) };
+  }
+
+  async *#rows(fields) {
+    const signal = begin(this.#yamb, this.#options);
+
+    if (this.#options.limit === 0) {
+      return;
+    }
+
+    const options = { ...this.#options, signal };
+
+    for await (const raw of this.#yamb.storage.select(this.#query, fields, options)) {
+      signal?.throwIfAborted();
+      yield readRow(raw, fields);
+    }
   }
 
   async *[Symbol.asyncIterator]() {

@@ -233,11 +233,29 @@ export const OptionFilterSchema = z
 export const QuerySchema = z.strictObject({
   status: StatusSchema.optional(),
   tags: TagsSchema.optional(),
+  any: TagsSchema.optional(),
+  ids: LinksSchema.shape.related.removeDefault().optional(),
   uri: UriSchema.optional(),
   before: InstantSchema.optional(),
   after: InstantSchema.optional(),
   options: OptionFilterSchema.optional()
 });
+
+export const RowSchema = z.object({
+  id: IdSchema,
+  uri: UriSchema,
+  slug: SlugSchema,
+  title: TitleSchema,
+  status: StatusSchema,
+  createdAt: InstantSchema,
+  updatedAt: InstantSchema,
+  publishedAt: InstantSchema.optional()
+});
+
+export const FieldsSchema = z
+  .array(RowSchema.keyof())
+  .min(1)
+  .transform((fields) => [...new Set(fields)]);
 
 export const LimitSchema = z.union([z.number().int().nonnegative(), z.null()]);
 
